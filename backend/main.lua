@@ -63,14 +63,15 @@ local function get_access_token()
     return nil, "missing_credentials"
   end
 
-  local url = "https://id.twitch.tv/oauth2/token"
-    .. "?client_id=" .. url_encode(secrets.client_id)
+  local form_body = "client_id=" .. url_encode(secrets.client_id)
     .. "&client_secret=" .. url_encode(secrets.client_secret)
     .. "&grant_type=client_credentials"
 
-  local resp, err = http.post(url, {
-    body = "",
-    headers = { ["Accept"] = "application/json" },
+  local resp, err = http.post("https://id.twitch.tv/oauth2/token", form_body, {
+    headers = {
+      ["Accept"] = "application/json",
+      ["Content-Type"] = "application/x-www-form-urlencoded"
+    },
     timeout = 20
   })
 
@@ -92,8 +93,7 @@ local function get_access_token()
 end
 
 local function igdb_query(endpoint, body, token)
-  local resp, err = http.post("https://api.igdb.com/v4/" .. endpoint, {
-    body = body,
+  local resp, err = http.post("https://api.igdb.com/v4/" .. endpoint, body, {
     headers = {
       ["Client-ID"] = secrets.client_id,
       ["Authorization"] = "Bearer " .. token,
