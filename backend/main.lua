@@ -117,9 +117,13 @@ local function igdb_query(endpoint, body, token)
   return parsed, nil
 end
 
-function SaveCredentials(args)
-  local cid = tostring(args and args.client_id or ""):match("^%s*(.-)%s*$")
-  local csec = tostring(args and args.client_secret or ""):match("^%s*(.-)%s*$")
+function SaveCredentials(client_id, client_secret)
+  if type(client_id) == "table" then
+    client_secret = client_id.client_secret
+    client_id = client_id.client_id
+  end
+  local cid = tostring(client_id or ""):match("^%s*(.-)%s*$")
+  local csec = tostring(client_secret or ""):match("^%s*(.-)%s*$")
   if cid == "" or csec == "" then
     return json.encode({ success = false, error = "Both Client ID and Client Secret are required." })
   end
@@ -152,9 +156,13 @@ function GetConfigStatus()
   })
 end
 
-function GetTimeToBeat(args)
-  local app_id = tostring(args and args.app_id or "")
-  local force = args and args.force_refresh == true
+function GetTimeToBeat(app_id, force_refresh)
+  if type(app_id) == "table" then
+    force_refresh = app_id.force_refresh
+    app_id = app_id.app_id
+  end
+  app_id = tostring(app_id or "")
+  local force = force_refresh == true
   if app_id == "" then
     return json.encode({ success = false, error = "missing_app_id" })
   end
