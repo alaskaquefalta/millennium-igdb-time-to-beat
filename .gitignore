@@ -1,0 +1,4 @@
+backend/secrets.json
+backend/cache.json
+backend/*.tmp
+.DS_Store

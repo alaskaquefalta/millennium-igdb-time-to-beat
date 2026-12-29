@@ -1,0 +1,8 @@
+{
+  "$schema": "https://raw.githubusercontent.com/SteamClientHomebrew/Millennium/main/src/sys/plugin-schema.json",
+  "name": "igdb-time-to-beat",
+  "common_name": "Time to Beat (IGDB)",
+  "description": "Displays official IGDB community completion times (Hastily / Normally / 100%) on Steam library game pages using your own Twitch/IGDB API credentials.",
+  "version": "1.0.0",
+  "backendType": "lua"
+}
