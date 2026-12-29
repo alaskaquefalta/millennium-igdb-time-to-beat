@@ -36,6 +36,8 @@ const PluginEntryPointMain = function () {
     const BADGE_ID = "igdb-ttb-badge";
     const STYLE_ID = "igdb-ttb-styles";
     const CORNER_STORAGE_KEY = "millennium.igdbTtb.corner";
+    const THEME_STORAGE_KEY = "millennium.igdbTtb.theme";
+    const ACCENT_STORAGE_KEY = "millennium.igdbTtb.accentColor";
     const HERO_FALLBACK_SELECTOR = ".NZMJ6g2iVnFsOOp-lDmIP";
 
     let heroClasses = null;
@@ -82,17 +84,99 @@ const PluginEntryPointMain = function () {
       return hours >= 10 ? `${Math.round(hours)}h` : `${hours.toFixed(1).replace(/\.0$/, "")}h`;
     }
 
+    function getTheme() {
+      try {
+        return window.localStorage?.getItem(THEME_STORAGE_KEY) || "auto";
+      } catch {
+        return "auto";
+      }
+    }
+
+    function setTheme(val) {
+      try {
+        window.localStorage?.setItem(THEME_STORAGE_KEY, val);
+      } catch {
+        // ignore storage errors
+      }
+    }
+
+    function getCustomAccent() {
+      try {
+        return window.localStorage?.getItem(ACCENT_STORAGE_KEY) || "#66c0f4";
+      } catch {
+        return "#66c0f4";
+      }
+    }
+
+    function setCustomAccent(val) {
+      try {
+        window.localStorage?.setItem(ACCENT_STORAGE_KEY, val);
+      } catch {
+        // ignore storage errors
+      }
+    }
+
+    function applyBadgeTheme(badge) {
+      if (!badge) return;
+      const theme = getTheme();
+      badge.dataset.theme = theme;
+      if (theme === "custom") {
+        badge.style.setProperty("--igdb-ttb-accent", getCustomAccent());
+      } else {
+        badge.style.removeProperty("--igdb-ttb-accent");
+      }
+    }
+
     function ensureStyles(doc) {
       if (doc.getElementById(STYLE_ID)) return;
       const style = doc.createElement("style");
       style.id = STYLE_ID;
       style.textContent = `
         #${BADGE_ID} {
+          --igdb-ttb-bg: var(--gr-surface-2, rgba(23, 29, 37, 0.9));
+          --igdb-ttb-border: var(--gr-border, rgba(255, 255, 255, 0.14));
+          --igdb-ttb-lbl: var(--gr-text-3, #8f98a0);
+          --igdb-ttb-val: var(--gr-text, #dcdedf);
+          --igdb-ttb-accent: var(--gr-accent, #66c0f4);
           position: absolute;
           margin: 16px 24px 12px;
           z-index: 6;
           width: fit-content;
           pointer-events: auto;
+        }
+        #${BADGE_ID}[data-theme="steam"] {
+          --igdb-ttb-bg: rgba(23, 29, 37, 0.92);
+          --igdb-ttb-border: rgba(255, 255, 255, 0.14);
+          --igdb-ttb-lbl: #8f98a0;
+          --igdb-ttb-val: #dcdedf;
+          --igdb-ttb-accent: #66c0f4;
+        }
+        #${BADGE_ID}[data-theme="neutral"] {
+          --igdb-ttb-bg: rgba(20, 22, 26, 0.92);
+          --igdb-ttb-border: rgba(255, 255, 255, 0.16);
+          --igdb-ttb-lbl: #9aa0a6;
+          --igdb-ttb-val: #f2f2f2;
+          --igdb-ttb-accent: #f2f2f2;
+        }
+        #${BADGE_ID}[data-theme="gruvbox"] {
+          --igdb-ttb-bg: rgba(50, 48, 47, 0.92);
+          --igdb-ttb-border: #504945;
+          --igdb-ttb-lbl: #a89984;
+          --igdb-ttb-val: #ebdbb2;
+          --igdb-ttb-accent: #d79921;
+        }
+        #${BADGE_ID}[data-theme="green"] {
+          --igdb-ttb-bg: rgba(24, 32, 28, 0.92);
+          --igdb-ttb-border: #33453c;
+          --igdb-ttb-lbl: #8ea89b;
+          --igdb-ttb-val: #e6f2ec;
+          --igdb-ttb-accent: #7fd18b;
+        }
+        #${BADGE_ID}[data-theme="custom"] {
+          --igdb-ttb-bg: var(--gr-surface-2, rgba(23, 29, 37, 0.92));
+          --igdb-ttb-border: var(--gr-border, rgba(255, 255, 255, 0.14));
+          --igdb-ttb-lbl: var(--gr-text-3, #8f98a0);
+          --igdb-ttb-val: var(--gr-text, #dcdedf);
         }
         #${BADGE_ID}[data-corner="bottom-right"] {
           right: 0;
@@ -116,9 +200,9 @@ const PluginEntryPointMain = function () {
           display: flex;
           align-items: center;
           padding: 7px 6px;
-          border: 1px solid var(--gr-border, #504945);
-          border-radius: var(--gr-radius-12, 12px);
-          background: color-mix(in srgb, var(--gr-surface-2, #32302f) 92%, transparent);
+          border: 1px solid var(--igdb-ttb-border);
+          border-radius: var(--gr-radius-12, 8px);
+          background: var(--igdb-ttb-bg);
           box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
         }
         #${BADGE_ID} .igdb-ttb-col {
@@ -128,10 +212,10 @@ const PluginEntryPointMain = function () {
           text-align: start;
         }
         #${BADGE_ID} .igdb-ttb-col + .igdb-ttb-col {
-          border-left: 1px solid color-mix(in srgb, var(--gr-border, #504945) 65%, transparent);
+          border-left: 1px solid color-mix(in srgb, var(--igdb-ttb-border) 65%, transparent);
         }
         #${BADGE_ID} .igdb-ttb-lbl {
-          color: var(--gr-text-3, #a89984);
+          color: var(--igdb-ttb-lbl);
           font-size: 11px;
           font-weight: 500;
           line-height: 16px;
@@ -139,7 +223,7 @@ const PluginEntryPointMain = function () {
           white-space: nowrap;
         }
         #${BADGE_ID} .igdb-ttb-val {
-          color: var(--gr-text, #ebdbb2);
+          color: var(--igdb-ttb-val);
           font-size: 13px;
           font-weight: 500;
           line-height: 18px;
@@ -147,7 +231,7 @@ const PluginEntryPointMain = function () {
           white-space: nowrap;
         }
         #${BADGE_ID} .igdb-ttb-val.has-value {
-          color: var(--gr-accent, #d79921);
+          color: var(--igdb-ttb-accent);
         }
       `;
       (doc.head || doc.documentElement).appendChild(style);
@@ -169,6 +253,7 @@ const PluginEntryPointMain = function () {
       const corner = getCorner();
       const existing = doc.getElementById(BADGE_ID);
       if (existing && existing.dataset.ttbApp === String(appId) && existing.dataset.corner === corner) {
+        applyBadgeTheme(existing);
         return true;
       }
       existing?.remove();
@@ -182,6 +267,7 @@ const PluginEntryPointMain = function () {
       badge.id = BADGE_ID;
       badge.dataset.ttbApp = String(appId);
       badge.dataset.corner = corner;
+      applyBadgeTheme(badge);
       badge.title = data.count > 0
         ? `IGDB Time to Beat • ${data.count} user submission${data.count === 1 ? "" : "s"}`
         : "IGDB Time to Beat";
@@ -334,6 +420,8 @@ const PluginEntryPointMain = function () {
       const [clientId, setClientId] = React.useState("");
       const [clientSecret, setClientSecret] = React.useState("");
       const [corner, setCornerState] = React.useState(getCorner());
+      const [theme, setThemeState] = React.useState(getTheme());
+      const [accentColor, setAccentColorState] = React.useState(getCustomAccent());
       const [status, setStatus] = React.useState("");
 
       const refreshStatus = React.useCallback(() => {
@@ -358,18 +446,22 @@ const PluginEntryPointMain = function () {
         boxSizing: "border-box",
         padding: "6px 8px",
         borderRadius: "4px",
-        border: "1px solid var(--gr-border, #504945)",
-        background: "var(--gr-bg, #1d2021)",
-        color: "var(--gr-text, #ebdbb2)",
+        border: "1px solid var(--gr-border, rgba(255, 255, 255, 0.16))",
+        background: "var(--gr-bg, #171d25)",
+        color: "var(--gr-text, #dcdedf)",
         fontSize: "12px",
       };
 
       const selectStyle = {
+        width: "100%",
+        maxWidth: "180px",
+        minWidth: 0,
+        boxSizing: "border-box",
         padding: "5px 8px",
         borderRadius: "4px",
-        border: "1px solid var(--gr-border, #504945)",
-        background: "var(--gr-bg, #1d2021)",
-        color: "var(--gr-text, #ebdbb2)",
+        border: "1px solid var(--gr-border, rgba(255, 255, 255, 0.16))",
+        background: "var(--gr-bg, #171d25)",
+        color: "var(--gr-text, #dcdedf)",
         fontSize: "12px",
       };
 
@@ -381,8 +473,49 @@ const PluginEntryPointMain = function () {
             children: "Time to Beat (IGDB)",
           }),
           jsx.jsx("div", {
-            style: { fontSize: "12px", color: "var(--gr-text-3, #a89984)", padding: "6px 0 12px", lineHeight: "1.4", overflowWrap: "anywhere" },
+            style: { fontSize: "12px", color: "var(--gr-text-3, #8f98a0)", padding: "6px 0 12px", lineHeight: "1.4", overflowWrap: "anywhere" },
             children: "Credentials are stored locally in secrets.json and only sent to Twitch/IGDB over HTTPS. Leave inputs blank and click Verify to test already-saved credentials.",
+          }),
+          jsx.jsx(api.Field, {
+            label: "Color Theme",
+            bottomSeparator: "standard",
+            children: jsx.jsx("select", {
+              value: theme,
+              style: selectStyle,
+              onChange: (e) => {
+                const next = e.target.value;
+                setThemeState(next);
+                setTheme(next);
+                if (activeDoc) {
+                  applyBadgeTheme(activeDoc.getElementById(BADGE_ID));
+                }
+              },
+              children: [
+                jsx.jsx("option", { value: "auto", children: "Auto (Steam / Theme)" }, "auto"),
+                jsx.jsx("option", { value: "steam", children: "Steam Blue" }, "steam"),
+                jsx.jsx("option", { value: "neutral", children: "Minimal Dark" }, "neutral"),
+                jsx.jsx("option", { value: "gruvbox", children: "Gruvbox" }, "gruvbox"),
+                jsx.jsx("option", { value: "green", children: "Emerald" }, "green"),
+                jsx.jsx("option", { value: "custom", children: "Custom Accent" }, "custom"),
+              ],
+            }),
+          }),
+          theme === "custom" && jsx.jsx(api.Field, {
+            label: "Custom Accent Color",
+            bottomSeparator: "standard",
+            children: jsx.jsx("input", {
+              type: "color",
+              value: accentColor,
+              onChange: (e) => {
+                const next = e.target.value;
+                setAccentColorState(next);
+                setCustomAccent(next);
+                if (activeDoc) {
+                  applyBadgeTheme(activeDoc.getElementById(BADGE_ID));
+                }
+              },
+              style: { width: "48px", height: "28px", padding: "2px", background: "transparent", border: "1px solid var(--gr-border, rgba(255, 255, 255, 0.16))", borderRadius: "4px", cursor: "pointer" },
+            }),
           }),
           jsx.jsx(api.Field, {
             label: "Hero Badge Position",
@@ -482,7 +615,7 @@ const PluginEntryPointMain = function () {
             }),
           }),
           status && jsx.jsx("div", {
-            style: { fontSize: "12px", color: "var(--gr-text-2, #d5c4a1)", paddingTop: "8px", lineHeight: "1.4", overflowWrap: "anywhere" },
+            style: { fontSize: "12px", color: "var(--gr-text-2, #c6d4df)", paddingTop: "8px", lineHeight: "1.4", overflowWrap: "anywhere" },
             children: status,
           }),
         ],
