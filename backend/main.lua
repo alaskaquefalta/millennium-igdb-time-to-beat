@@ -67,7 +67,9 @@ local function get_access_token()
     .. "&client_secret=" .. url_encode(secrets.client_secret)
     .. "&grant_type=client_credentials"
 
-  local resp, err = http.post("https://id.twitch.tv/oauth2/token", form_body, {
+  local resp, err = http.request("https://id.twitch.tv/oauth2/token", {
+    method = "POST",
+    data = form_body,
     headers = {
       ["Accept"] = "application/json",
       ["Content-Type"] = "application/x-www-form-urlencoded"
@@ -79,7 +81,9 @@ local function get_access_token()
     return nil, "token_request_failed: " .. tostring(err)
   end
   if resp.status ~= 200 then
-    return nil, "token_http_" .. tostring(resp.status)
+    local detail = tostring(resp.body or ""):sub(1, 180)
+    logger:error("Twitch token HTTP " .. tostring(resp.status) .. ": " .. detail)
+    return nil, "token_http_" .. tostring(resp.status) .. ": " .. detail
   end
 
   local ok, data = pcall(json.decode, resp.body)
@@ -93,7 +97,9 @@ local function get_access_token()
 end
 
 local function igdb_query(endpoint, body, token)
-  local resp, err = http.post("https://api.igdb.com/v4/" .. endpoint, body, {
+  local resp, err = http.request("https://api.igdb.com/v4/" .. endpoint, {
+    method = "POST",
+    data = body,
     headers = {
       ["Client-ID"] = secrets.client_id,
       ["Authorization"] = "Bearer " .. token,

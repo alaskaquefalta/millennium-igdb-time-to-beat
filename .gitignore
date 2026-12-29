@@ -1,3 +1,6 @@
+secrets.json
+cache.json
+*.tmp
 backend/secrets.json
 backend/cache.json
 backend/*.tmp
