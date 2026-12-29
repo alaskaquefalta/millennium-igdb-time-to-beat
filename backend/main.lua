@@ -8,11 +8,34 @@ local millennium = require("millennium")
 local PLUGIN_DIR = fs.parent_path(utils.get_backend_path())
 local SECRETS_PATH = PLUGIN_DIR .. "/secrets.json"
 local CACHE_PATH = PLUGIN_DIR .. "/cache.json"
-local CACHE_TTL = 60 * 60 * 24 * 14 -- 14 days
+local POSITIVE_TTL = 60 * 60 * 24 * 14 -- 14 days
+local NEGATIVE_TTL = 60 * 60 * 24      -- 24 hours
 
 local secrets = { client_id = "", client_secret = "" }
 local cache = {}
 local token_cache = { access_token = nil, expires_at = 0 }
+
+local function decode_payload(a, b)
+  if type(a) == "table" then
+    if type(a.payload) == "string" then
+      local ok, parsed = pcall(json.decode, a.payload)
+      if ok and type(parsed) == "table" then
+        return parsed
+      end
+    end
+    return a
+  end
+  if type(a) == "string" and a ~= "" then
+    if a:sub(1, 1) == "{" then
+      local ok, parsed = pcall(json.decode, a)
+      if ok and type(parsed) == "table" then
+        return parsed
+      end
+    end
+    return { _arg1 = a, _arg2 = b }
+  end
+  return {}
+end
 
 local function read_json(path, fallback)
   if not fs.exists(path) then
@@ -53,29 +76,44 @@ local function url_encode(str)
   end))
 end
 
-local function get_access_token()
+local function safe_post(url, body, headers, timeout_sec)
+  local ok, resp, err = pcall(function()
+    return http.request(url, {
+      method = "POST",
+      data = body,
+      headers = headers,
+      timeout = timeout_sec or 15,
+      follow_redirects = true,
+      verify_ssl = true
+    })
+  end)
+  if not ok then
+    return nil, "lua_http_exception: " .. tostring(resp)
+  end
+  return resp, err
+end
+
+local function get_access_token(force_refresh)
   local now = os.time()
-  if token_cache.access_token and now < token_cache.expires_at then
+  if not force_refresh and token_cache.access_token and now < token_cache.expires_at then
     return token_cache.access_token, nil
   end
 
-  if not secrets.client_id or secrets.client_id == "" or not secrets.client_secret or secrets.client_secret == "" then
+  local cid = tostring(secrets.client_id or "")
+  local csec = tostring(secrets.client_secret or "")
+  if cid == "" or csec == "" then
     return nil, "missing_credentials"
   end
 
-  local form_body = "client_id=" .. url_encode(secrets.client_id)
-    .. "&client_secret=" .. url_encode(secrets.client_secret)
+  local form_body = "client_id=" .. url_encode(cid)
+    .. "&client_secret=" .. url_encode(csec)
     .. "&grant_type=client_credentials"
 
-  local resp, err = http.request("https://id.twitch.tv/oauth2/token", {
-    method = "POST",
-    data = form_body,
-    headers = {
-      ["Accept"] = "application/json",
-      ["Content-Type"] = "application/x-www-form-urlencoded"
-    },
-    timeout = 20
-  })
+  local resp, err = safe_post("https://id.twitch.tv/oauth2/token", form_body, {
+    ["Accept"] = "application/json",
+    ["Content-Type"] = "application/x-www-form-urlencoded",
+    ["User-Agent"] = "Millennium-IGDB-TimeToBeat/1.0"
+  }, 15)
 
   if not resp then
     return nil, "token_request_failed: " .. tostring(err)
@@ -83,11 +121,11 @@ local function get_access_token()
   if resp.status ~= 200 then
     local detail = tostring(resp.body or ""):sub(1, 180)
     logger:error("Twitch token HTTP " .. tostring(resp.status) .. ": " .. detail)
-    return nil, "token_http_" .. tostring(resp.status) .. ": " .. detail
+    return nil, "token_http_" .. tostring(resp.status) .. (detail ~= "" and (": " .. detail) or "")
   end
 
   local ok, data = pcall(json.decode, resp.body)
-  if not ok or not data or not data.access_token then
+  if not ok or type(data) ~= "table" or not data.access_token then
     return nil, "invalid_token_response"
   end
 
@@ -96,23 +134,38 @@ local function get_access_token()
   return token_cache.access_token, nil
 end
 
-local function igdb_query(endpoint, body, token)
-  local resp, err = http.request("https://api.igdb.com/v4/" .. endpoint, {
-    method = "POST",
-    data = body,
-    headers = {
+local function igdb_query(endpoint, body)
+  local token, terr = get_access_token(false)
+  if not token then
+    return nil, terr
+  end
+
+  local function attempt(bearer)
+    return safe_post("https://api.igdb.com/v4/" .. endpoint, body, {
       ["Client-ID"] = secrets.client_id,
-      ["Authorization"] = "Bearer " .. token,
+      ["Authorization"] = "Bearer " .. bearer,
       ["Accept"] = "application/json",
-      ["Content-Type"] = "text/plain"
-    },
-    timeout = 20
-  })
+      ["Content-Type"] = "text/plain",
+      ["User-Agent"] = "Millennium-IGDB-TimeToBeat/1.0"
+    }, 15)
+  end
+
+  local resp, err = attempt(token)
+  if resp and resp.status == 401 then
+    token_cache = { access_token = nil, expires_at = 0 }
+    local fresh, ferr = get_access_token(true)
+    if not fresh then
+      return nil, ferr
+    end
+    resp, err = attempt(fresh)
+  end
 
   if not resp then
     return nil, "igdb_request_failed: " .. tostring(err)
   end
   if resp.status ~= 200 then
+    local detail = tostring(resp.body or ""):sub(1, 160)
+    logger:error("IGDB " .. endpoint .. " HTTP " .. tostring(resp.status) .. ": " .. detail)
     return nil, "igdb_http_" .. tostring(resp.status)
   end
 
@@ -123,13 +176,18 @@ local function igdb_query(endpoint, body, token)
   return parsed, nil
 end
 
-function SaveCredentials(client_id, client_secret)
-  if type(client_id) == "table" then
-    client_secret = client_id.client_secret
-    client_id = client_id.client_id
+function SaveCredentials(a, b)
+  local args = decode_payload(a, b)
+  local cid = tostring(args.client_id or args._arg1 or ""):match("^%s*(.-)%s*$")
+  local csec = tostring(args.client_secret or args._arg2 or ""):match("^%s*(.-)%s*$")
+
+  if cid == "" and csec == "" and secrets.client_id ~= "" and secrets.client_secret ~= "" then
+    cid = secrets.client_id
+    csec = secrets.client_secret
+  elseif cid ~= "" and csec == "" and cid == secrets.client_id and secrets.client_secret ~= "" then
+    csec = secrets.client_secret
   end
-  local cid = tostring(client_id or ""):match("^%s*(.-)%s*$")
-  local csec = tostring(client_secret or ""):match("^%s*(.-)%s*$")
+
   if cid == "" or csec == "" then
     return json.encode({ success = false, error = "Both Client ID and Client Secret are required." })
   end
@@ -137,55 +195,63 @@ function SaveCredentials(client_id, client_secret)
   secrets = { client_id = cid, client_secret = csec }
   token_cache = { access_token = nil, expires_at = 0 }
   if not write_json(SECRETS_PATH, secrets) then
-    return json.encode({ success = false, error = "Failed to save secrets.json" })
+    return json.encode({ success = false, error = "Failed to write secrets.json" })
   end
 
-  local _, err = get_access_token()
+  local _, err = get_access_token(true)
   if err then
-    return json.encode({ success = false, error = "Saved, but token check failed: " .. err })
+    return json.encode({ success = false, error = "Saved, but verification failed (" .. err .. ")" })
   end
 
   return json.encode({ success = true })
 end
 
 function GetConfigStatus()
-  local configured = secrets.client_id ~= nil and secrets.client_id ~= ""
-    and secrets.client_secret ~= nil and secrets.client_secret ~= ""
+  local cid = tostring(secrets.client_id or "")
+  local csec = tostring(secrets.client_secret or "")
+  local configured = cid ~= "" and csec ~= ""
   local count = 0
   for _ in pairs(cache) do
     count = count + 1
   end
+  local masked_id = ""
+  if #cid > 8 then
+    masked_id = cid:sub(1, 4) .. "..." .. cid:sub(-4)
+  elseif cid ~= "" then
+    masked_id = "(set)"
+  end
   return json.encode({
     success = true,
     configured = configured,
+    maskedClientId = masked_id,
     cachedCount = count
   })
 end
 
-function GetTimeToBeat(app_id, force_refresh)
-  if type(app_id) == "table" then
-    force_refresh = app_id.force_refresh
-    app_id = app_id.app_id
-  end
-  app_id = tostring(app_id or "")
-  local force = force_refresh == true
-  if app_id == "" then
-    return json.encode({ success = false, error = "missing_app_id" })
+function GetTimeToBeat(a, b)
+  local args = decode_payload(a, b)
+  local app_id = tostring(args.app_id or args._arg1 or ""):match("^%s*(.-)%s*$")
+  local force = args.force_refresh == true or b == true
+  if app_id == "" or not app_id:match("^%d+$") then
+    return json.encode({ success = false, error = "invalid_app_id" })
   end
 
   local now = os.time()
   local cached = cache[app_id]
-  if not force and cached and cached.fetched_at and (now - cached.fetched_at) < CACHE_TTL then
-    return json.encode({ success = true, found = cached.found, data = cached.data, fromCache = true })
-  end
-
-  local token, terr = get_access_token()
-  if not token then
-    return json.encode({ success = false, error = terr })
+  if not force and type(cached) == "table" and cached.fetched_at then
+    local ttl = cached.found and POSITIVE_TTL or NEGATIVE_TTL
+    if (now - cached.fetched_at) < ttl then
+      return json.encode({
+        success = true,
+        found = cached.found == true,
+        data = cached.data,
+        fromCache = true
+      })
+    end
   end
 
   local ext_body = string.format('fields game, uid; where uid = "%s" & external_game_source = 1; limit 1;', app_id)
-  local ext_rows, eerr = igdb_query("external_games", ext_body, token)
+  local ext_rows, eerr = igdb_query("external_games", ext_body)
   if not ext_rows then
     return json.encode({ success = false, error = eerr })
   end
@@ -197,26 +263,43 @@ function GetTimeToBeat(app_id, force_refresh)
   end
 
   local game_id = tonumber(ext_rows[1].game)
-  local ttb_body = string.format("fields game_id, hastly, normally, completely, count; where game_id = %d; limit 1;", game_id)
-  local ttb_rows, berr = igdb_query("game_time_to_beats", ttb_body, token)
+  if not game_id then
+    return json.encode({ success = true, found = false })
+  end
+
+  local ttb_body = string.format(
+    "fields game_id, hastly, normally, completely, count; where game_id = %d; limit 1;",
+    game_id
+  )
+  local ttb_rows, berr = igdb_query("game_time_to_beats", ttb_body)
   if not ttb_rows then
     return json.encode({ success = false, error = berr })
   end
 
   local entry = ttb_rows[1]
-  local result = {
-    game_id = game_id,
-    hastly = entry and entry.hastly or nil,
-    normally = entry and entry.normally or nil,
-    completely = entry and entry.completely or nil,
-    count = entry and entry.count or 0
-  }
+  local found = entry ~= nil and (
+    (tonumber(entry.hastly) or 0) > 0 or
+    (tonumber(entry.normally) or 0) > 0 or
+    (tonumber(entry.completely) or 0) > 0
+  )
 
-  local found = entry ~= nil and (entry.hastly or entry.normally or entry.completely) ~= nil
+  local result = found and {
+    game_id = game_id,
+    hastly = tonumber(entry.hastly) or nil,
+    normally = tonumber(entry.normally) or nil,
+    completely = tonumber(entry.completely) or nil,
+    count = tonumber(entry.count) or 0
+  } or nil
+
   cache[app_id] = { found = found, data = result, fetched_at = now }
   write_json(CACHE_PATH, cache)
 
-  return json.encode({ success = true, found = found, data = result, fromCache = false })
+  return json.encode({
+    success = true,
+    found = found,
+    data = result,
+    fromCache = false
+  })
 end
 
 function ClearCache()

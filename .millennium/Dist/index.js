@@ -22,28 +22,56 @@ function InitializePlugins() {
 
 InitializePlugins();
 
-const __call_server_method__ = (method, args) => Millennium.callServerMethod(pluginName, method, args);
-function __wrapped_callable__(name) {
-  return MILLENNIUM_API.callable(__call_server_method__, name);
+async function callBackend(method, data) {
+  const raw = await Millennium.callServerMethod(pluginName, method, {
+    payload: JSON.stringify(data || {}),
+  });
+  return typeof raw === "string" && raw.length > 0 ? JSON.parse(raw) : null;
 }
 
 const PluginEntryPointMain = function () {
   return (function (exports, jsx, React, api) {
     "use strict";
 
-    const SaveCredentials = __wrapped_callable__("SaveCredentials");
-    const GetConfigStatus = __wrapped_callable__("GetConfigStatus");
-    const GetTimeToBeat = __wrapped_callable__("GetTimeToBeat");
-    const ClearCache = __wrapped_callable__("ClearCache");
-
     const BADGE_ID = "igdb-ttb-badge";
     const STYLE_ID = "igdb-ttb-styles";
-    const CONTAINER_SELECTOR = ".NZMJ6g2iVnFsOOp-lDmIP";
+    const CORNER_STORAGE_KEY = "millennium.igdbTtb.corner";
+    const HERO_FALLBACK_SELECTOR = ".NZMJ6g2iVnFsOOp-lDmIP";
 
+    let heroClasses = null;
+    let activeDoc = null;
     let currentAppId = null;
-    let inFlightAppId = null;
-    let lastResult = null;
-    let pollTimer = null;
+    let cachedState = null; // { appId, found, data }
+    let navSeq = 0;
+    let unlistenHistory = null;
+    let heartbeatTimer = null;
+    let pendingTimers = [];
+
+    function resolveHeroClasses() {
+      if (!heroClasses && typeof api.findClassModule === "function") {
+        try {
+          heroClasses = api.findClassModule((m) => m && m.TopCapsule && m.HeaderBackgroundImage) || null;
+        } catch {
+          heroClasses = null;
+        }
+      }
+    }
+
+    function getCorner() {
+      try {
+        return window.localStorage?.getItem(CORNER_STORAGE_KEY) || "bottom-right";
+      } catch {
+        return "bottom-right";
+      }
+    }
+
+    function setCorner(val) {
+      try {
+        window.localStorage?.setItem(CORNER_STORAGE_KEY, val);
+      } catch {
+        // ignore storage errors
+      }
+    }
 
     function formatDuration(seconds) {
       if (!seconds || seconds <= 0) return "--";
@@ -60,131 +88,254 @@ const PluginEntryPointMain = function () {
       style.textContent = `
         #${BADGE_ID} {
           position: absolute;
-          right: 16px;
-          bottom: 14px;
-          z-index: 95;
-          display: inline-flex;
-          align-items: center;
-          gap: 14px;
-          padding: 7px 14px;
-          border-radius: 6px;
-          background: var(--gr-surface-2, rgba(29, 32, 33, 0.88));
-          border: 1px solid var(--gr-border, #504945);
-          color: var(--gr-text, #ebdbb2);
-          backdrop-filter: blur(6px);
+          margin: 16px 24px 12px;
+          z-index: 6;
+          width: fit-content;
+          pointer-events: auto;
         }
-        #${BADGE_ID} .ttb-item {
+        #${BADGE_ID}[data-corner="bottom-right"] {
+          right: 0;
+          bottom: 0;
+          top: auto;
+          left: auto;
+        }
+        #${BADGE_ID}[data-corner="top-right"] {
+          right: 0;
+          top: 0;
+          bottom: auto;
+          left: auto;
+        }
+        #${BADGE_ID}[data-corner="top-left"] {
+          left: 0;
+          top: 0;
+          bottom: auto;
+          right: auto;
+        }
+        #${BADGE_ID} .igdb-ttb-card {
+          display: flex;
+          align-items: center;
+          padding: 7px 6px;
+          border: 1px solid var(--gr-border, #504945);
+          border-radius: var(--gr-radius-12, 12px);
+          background: color-mix(in srgb, var(--gr-surface-2, #32302f) 92%, transparent);
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+        }
+        #${BADGE_ID} .igdb-ttb-col {
           display: flex;
           flex-direction: column;
-          align-items: center;
-          line-height: 1.15;
+          padding: 0 12px;
+          text-align: start;
         }
-        #${BADGE_ID} .ttb-val {
-          font-size: 14px;
-          font-weight: 700;
-          color: var(--gr-accent, #d79921);
-          font-variant-numeric: tabular-nums;
+        #${BADGE_ID} .igdb-ttb-col + .igdb-ttb-col {
+          border-left: 1px solid color-mix(in srgb, var(--gr-border, #504945) 65%, transparent);
         }
-        #${BADGE_ID} .ttb-lbl {
-          font-size: 9px;
-          text-transform: uppercase;
-          letter-spacing: 0.05em;
+        #${BADGE_ID} .igdb-ttb-lbl {
           color: var(--gr-text-3, #a89984);
-          margin-top: 2px;
+          font-size: 11px;
+          font-weight: 500;
+          line-height: 16px;
+          letter-spacing: 0.02em;
+          white-space: nowrap;
+        }
+        #${BADGE_ID} .igdb-ttb-val {
+          color: var(--gr-text, #ebdbb2);
+          font-size: 13px;
+          font-weight: 500;
+          line-height: 18px;
+          font-variant-numeric: tabular-nums;
+          white-space: nowrap;
+        }
+        #${BADGE_ID} .igdb-ttb-val.has-value {
+          color: var(--gr-accent, #d79921);
         }
       `;
-      doc.head.appendChild(style);
+      (doc.head || doc.documentElement).appendChild(style);
     }
 
     function removeBadge(doc) {
-      doc.getElementById(BADGE_ID)?.remove();
+      doc?.getElementById(BADGE_ID)?.remove();
     }
 
-    function renderBadge(doc, container, data) {
-      removeBadge(doc);
-      if (!container || !data) return;
+    function mountBadge(doc, appId, data) {
+      if (!doc || !data) return false;
+      resolveHeroClasses();
+      ensureStyles(doc);
+
+      const heroSel = heroClasses?.TopCapsule ? `.${heroClasses.TopCapsule}` : HERO_FALLBACK_SELECTOR;
+      const container = doc.querySelector(heroSel) || doc.querySelector(HERO_FALLBACK_SELECTOR);
+      if (!container) return false;
+
+      const corner = getCorner();
+      const existing = doc.getElementById(BADGE_ID);
+      if (existing && existing.dataset.ttbApp === String(appId) && existing.dataset.corner === corner) {
+        return true;
+      }
+      existing?.remove();
+
+      const mainStr = formatDuration(data.hastly);
+      const normStr = formatDuration(data.normally);
+      const compStr = formatDuration(data.completely);
 
       const badge = doc.createElement("div");
       badge.id = BADGE_ID;
-      badge.title = data.count ? `IGDB Time to Beat (${data.count} submissions)` : "IGDB Time to Beat";
+      badge.dataset.ttbApp = String(appId);
+      badge.dataset.corner = corner;
+      badge.title = data.count > 0
+        ? `IGDB Time to Beat • ${data.count} user submission${data.count === 1 ? "" : "s"}`
+        : "IGDB Time to Beat";
+
       badge.innerHTML = `
-        <div class="ttb-item"><span class="ttb-val">${formatDuration(data.hastly)}</span><span class="ttb-lbl">Main</span></div>
-        <div class="ttb-item"><span class="ttb-val">${formatDuration(data.normally)}</span><span class="ttb-lbl">Normal</span></div>
-        <div class="ttb-item"><span class="ttb-val">${formatDuration(data.completely)}</span><span class="ttb-lbl">100%</span></div>
+        <div class="igdb-ttb-card">
+          <div class="igdb-ttb-col">
+            <span class="igdb-ttb-lbl">Main Story</span>
+            <span class="igdb-ttb-val ${data.hastly > 0 ? "has-value" : ""}">${mainStr}</span>
+          </div>
+          <div class="igdb-ttb-col">
+            <span class="igdb-ttb-lbl">Main + Sides</span>
+            <span class="igdb-ttb-val ${data.normally > 0 ? "has-value" : ""}">${normStr}</span>
+          </div>
+          <div class="igdb-ttb-col">
+            <span class="igdb-ttb-lbl">Completionist</span>
+            <span class="igdb-ttb-val ${data.completely > 0 ? "has-value" : ""}">${compStr}</span>
+          </div>
+        </div>
       `;
 
       if (getComputedStyle(container).position === "static") {
         container.style.position = "relative";
       }
       container.appendChild(badge);
+      return true;
     }
 
-    function getActiveApp(doc) {
-      const path = window.MainWindowBrowserManager?.m_lastLocation?.pathname;
-      if (!path) return null;
-      const match = path.match(/\/app\/(\d+)/);
-      if (!match) return null;
-      const appId = parseInt(match[1], 10);
-      const container = doc.querySelector(CONTAINER_SELECTOR);
-      if (!container) return null;
-      return { appId, container };
+    function getMainHistory() {
+      return window.SteamUIStore?.WindowStore?.MainWindowInstance?.m_history || null;
     }
 
-    async function updateForDocument(doc) {
-      const active = getActiveApp(doc);
-      if (!active) {
-        currentAppId = null;
-        lastResult = null;
-        return;
+    function detectAppIdFromRoute() {
+      const pathname =
+        getMainHistory()?.location?.pathname ||
+        window.MainWindowBrowserManager?.m_lastLocation?.pathname ||
+        "";
+      const m = pathname.match(/\/app\/(\d+)/);
+      return m ? parseInt(m[1], 10) : null;
+    }
+
+    function clearPendingTimers() {
+      while (pendingTimers.length > 0) {
+        clearTimeout(pendingTimers.pop());
       }
+    }
 
-      const { appId, container } = active;
-      if (appId === currentAppId) {
-        if (lastResult && !doc.getElementById(BADGE_ID)) {
-          renderBadge(doc, container, lastResult);
+    function scheduleRemountChecks(doc, seq) {
+      clearPendingTimers();
+      for (const delay of [60, 220, 600]) {
+        pendingTimers.push(setTimeout(() => {
+          if (seq !== navSeq || !cachedState?.found) return;
+          if (detectAppIdFromRoute() !== cachedState.appId) return;
+          mountBadge(doc, cachedState.appId, cachedState.data);
+        }, delay));
+      }
+    }
+
+    async function onRouteOrHeartbeat(doc, forceFetch = false) {
+      if (!doc?.body) return;
+      const appId = detectAppIdFromRoute();
+      if (!appId) {
+        if (currentAppId !== null) {
+          currentAppId = null;
+          cachedState = null;
+          clearPendingTimers();
+          removeBadge(doc);
         }
         return;
       }
-      if (inFlightAppId === appId) {
+
+      if (!forceFetch && appId === currentAppId && cachedState?.appId === appId) {
+        if (cachedState.found && !doc.getElementById(BADGE_ID)) {
+          mountBadge(doc, appId, cachedState.data);
+        }
         return;
       }
 
-      inFlightAppId = appId;
+      const seq = ++navSeq;
       currentAppId = appId;
-      lastResult = null;
+      cachedState = null;
+      clearPendingTimers();
       removeBadge(doc);
 
       try {
-        const raw = await GetTimeToBeat({ app_id: String(appId) });
-        const res = raw ? JSON.parse(raw) : null;
-        if (currentAppId !== appId) return;
+        const res = await callBackend("GetTimeToBeat", {
+          app_id: String(appId),
+          force_refresh: forceFetch,
+        });
+        if (seq !== navSeq) return;
 
         if (res?.success && res?.found && res?.data) {
-          lastResult = res.data;
-          renderBadge(doc, container, res.data);
+          cachedState = { appId, found: true, data: res.data };
+          mountBadge(doc, appId, res.data);
+          scheduleRemountChecks(doc, seq);
+        } else {
+          cachedState = { appId, found: false, data: null };
         }
       } catch (err) {
         console.error("[IGDB Time to Beat]", err);
-      } finally {
-        if (inFlightAppId === appId) inFlightAppId = null;
       }
+    }
+
+    function attachRouterAndHeartbeat(doc) {
+      activeDoc = doc;
+      if (unlistenHistory) {
+        try { unlistenHistory(); } catch {}
+        unlistenHistory = null;
+      }
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+      clearPendingTimers();
+
+      const tryBindHistory = () => {
+        if (unlistenHistory) return true;
+        const hist = getMainHistory();
+        if (hist && typeof hist.listen === "function") {
+          unlistenHistory = hist.listen(() => {
+            onRouteOrHeartbeat(doc, false);
+          });
+          return true;
+        }
+        return false;
+      };
+
+      tryBindHistory();
+      heartbeatTimer = setInterval(() => {
+        tryBindHistory();
+        onRouteOrHeartbeat(doc, false);
+      }, 1500);
+
+      onRouteOrHeartbeat(doc, false);
     }
 
     const SettingsPanel = () => {
       const [clientId, setClientId] = React.useState("");
       const [clientSecret, setClientSecret] = React.useState("");
+      const [corner, setCornerState] = React.useState(getCorner());
       const [status, setStatus] = React.useState("");
 
-      React.useEffect(() => {
-        GetConfigStatus().then((raw) => {
-          const res = raw ? JSON.parse(raw) : null;
+      const refreshStatus = React.useCallback(() => {
+        callBackend("GetConfigStatus").then((res) => {
           if (res?.success) {
+            const idInfo = res.maskedClientId ? ` [Client ID: ${res.maskedClientId}]` : "";
             setStatus(res.configured
-              ? `Configured (${res.cachedCount} game(s) cached).`
+              ? `Configured${idInfo} • ${res.cachedCount} game(s) cached.`
               : "Not configured yet. Enter your Twitch/IGDB credentials below.");
           }
         }).catch(() => {});
       }, []);
+
+      React.useEffect(() => {
+        refreshStatus();
+      }, [refreshStatus]);
 
       const inputStyle = {
         width: "100%",
@@ -192,6 +343,15 @@ const PluginEntryPointMain = function () {
         minWidth: 0,
         boxSizing: "border-box",
         padding: "6px 8px",
+        borderRadius: "4px",
+        border: "1px solid var(--gr-border, #504945)",
+        background: "var(--gr-bg, #1d2021)",
+        color: "var(--gr-text, #ebdbb2)",
+        fontSize: "12px",
+      };
+
+      const selectStyle = {
+        padding: "5px 8px",
         borderRadius: "4px",
         border: "1px solid var(--gr-border, #504945)",
         background: "var(--gr-bg, #1d2021)",
@@ -208,7 +368,29 @@ const PluginEntryPointMain = function () {
           }),
           jsx.jsx("div", {
             style: { fontSize: "12px", color: "var(--gr-text-3, #a89984)", padding: "6px 0 12px", lineHeight: "1.4", overflowWrap: "anywhere" },
-            children: "Credentials are stored locally in backend/secrets.json and only sent to Twitch/IGDB for authentication.",
+            children: "Credentials are stored locally in secrets.json and only sent to Twitch/IGDB over HTTPS. Leave inputs blank and click Verify to test already-saved credentials.",
+          }),
+          jsx.jsx(api.Field, {
+            label: "Hero Badge Position",
+            bottomSeparator: "standard",
+            children: jsx.jsx("select", {
+              value: corner,
+              style: selectStyle,
+              onChange: (e) => {
+                const next = e.target.value;
+                setCornerState(next);
+                setCorner(next);
+                if (activeDoc && cachedState?.found) {
+                  removeBadge(activeDoc);
+                  mountBadge(activeDoc, cachedState.appId, cachedState.data);
+                }
+              },
+              children: [
+                jsx.jsx("option", { value: "bottom-right", children: "Bottom Right" }, "bottom-right"),
+                jsx.jsx("option", { value: "top-right", children: "Top Right" }, "top-right"),
+                jsx.jsx("option", { value: "top-left", children: "Top Left" }, "top-left"),
+              ],
+            }),
           }),
           jsx.jsx(api.Field, {
             label: "Twitch Client ID",
@@ -217,7 +399,7 @@ const PluginEntryPointMain = function () {
             children: jsx.jsx("input", {
               type: "text",
               value: clientId,
-              placeholder: "Paste Client ID",
+              placeholder: "Paste Client ID (or leave blank to keep saved)",
               onChange: (e) => setClientId(e.target.value),
               style: inputStyle,
             }),
@@ -229,7 +411,7 @@ const PluginEntryPointMain = function () {
             children: jsx.jsx("input", {
               type: "password",
               value: clientSecret,
-              placeholder: "Paste Client Secret",
+              placeholder: "Paste Client Secret (or leave blank to keep saved)",
               onChange: (e) => setClientSecret(e.target.value),
               style: inputStyle,
             }),
@@ -239,22 +421,28 @@ const PluginEntryPointMain = function () {
             bottomSeparator: "standard",
             children: jsx.jsx(api.DialogButton, {
               onClick: async () => {
-                setStatus("Verifying credentials...");
+                setStatus("Verifying credentials with Twitch OAuth...");
                 try {
-                  const raw = await SaveCredentials({ client_id: clientId, client_secret: clientSecret });
-                  const res = raw ? JSON.parse(raw) : null;
+                  const res = await callBackend("SaveCredentials", {
+                    client_id: clientId,
+                    client_secret: clientSecret,
+                  });
                   if (res?.success) {
+                    setClientId("");
                     setClientSecret("");
-                    setStatus("Credentials saved and verified with Twitch/IGDB.");
+                    setStatus("Credentials verified with Twitch/IGDB.");
+                    if (activeDoc) {
+                      onRouteOrHeartbeat(activeDoc, true);
+                    }
                   } else {
-                    setStatus(res?.error || "Failed to save credentials.");
+                    setStatus(res?.error || "Failed to verify credentials.");
                   }
                 } catch {
                   setStatus("Error communicating with plugin backend.");
                 }
               },
               style: { padding: "4px 12px", whiteSpace: "nowrap" },
-              children: "Save",
+              children: "Save / Verify",
             }),
           }),
           jsx.jsx(api.Field, {
@@ -263,8 +451,12 @@ const PluginEntryPointMain = function () {
             children: jsx.jsx(api.DialogButton, {
               onClick: async () => {
                 try {
-                  await ClearCache();
+                  await callBackend("ClearCache");
+                  cachedState = null;
                   setStatus("IGDB cache cleared.");
+                  if (activeDoc) {
+                    onRouteOrHeartbeat(activeDoc, true);
+                  }
                 } catch {
                   setStatus("Failed to clear cache.");
                 }
@@ -273,7 +465,10 @@ const PluginEntryPointMain = function () {
               children: "Clear Cache",
             }),
           }),
-          status && jsx.jsx("div", { style: { fontSize: "12px", color: "var(--gr-text-2, #d5c4a1)", paddingTop: "8px", lineHeight: "1.4", overflowWrap: "anywhere" }, children: status }),
+          status && jsx.jsx("div", {
+            style: { fontSize: "12px", color: "var(--gr-text-2, #d5c4a1)", paddingTop: "8px", lineHeight: "1.4", overflowWrap: "anywhere" },
+            children: status,
+          }),
         ],
       });
     };
@@ -281,13 +476,10 @@ const PluginEntryPointMain = function () {
     const plugin = api.definePlugin(() => {
       api.Millennium.AddWindowCreateHook?.((ctx) => {
         if (!ctx.m_strName?.startsWith("SP ")) return;
+        if (ctx.m_strName.includes("BPM")) return;
         const doc = ctx.m_popup?.document;
         if (!doc?.body) return;
-
-        ensureStyles(doc);
-        if (pollTimer) clearInterval(pollTimer);
-        pollTimer = setInterval(() => updateForDocument(doc), 500);
-        updateForDocument(doc);
+        attachRouterAndHeartbeat(doc);
       });
 
       return {
