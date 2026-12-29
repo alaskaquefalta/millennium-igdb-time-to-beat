@@ -1,0 +1,10 @@
+{
+  "name": "igdb-time-to-beat",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Millennium plugin displaying official IGDB completion times on Steam library pages",
+  "license": "MIT",
+  "scripts": {
+    "build": "node --check .millennium/Dist/index.js"
+  }
+}
