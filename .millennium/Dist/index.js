@@ -41,7 +41,9 @@ const PluginEntryPointMain = function () {
     const CONTAINER_SELECTOR = ".NZMJ6g2iVnFsOOp-lDmIP";
 
     let currentAppId = null;
-    let observer = null;
+    let inFlightAppId = null;
+    let lastResult = null;
+    let pollTimer = null;
 
     function formatDuration(seconds) {
       if (!seconds || seconds <= 0) return "--";
@@ -132,14 +134,25 @@ const PluginEntryPointMain = function () {
       const active = getActiveApp(doc);
       if (!active) {
         currentAppId = null;
+        lastResult = null;
         return;
       }
 
       const { appId, container } = active;
-      if (appId === currentAppId && doc.getElementById(BADGE_ID)) {
+      if (appId === currentAppId) {
+        if (lastResult && !doc.getElementById(BADGE_ID)) {
+          renderBadge(doc, container, lastResult);
+        }
         return;
       }
+      if (inFlightAppId === appId) {
+        return;
+      }
+
+      inFlightAppId = appId;
       currentAppId = appId;
+      lastResult = null;
+      removeBadge(doc);
 
       try {
         const raw = await GetTimeToBeat({ app_id: String(appId) });
@@ -147,12 +160,13 @@ const PluginEntryPointMain = function () {
         if (currentAppId !== appId) return;
 
         if (res?.success && res?.found && res?.data) {
+          lastResult = res.data;
           renderBadge(doc, container, res.data);
-        } else {
-          removeBadge(doc);
         }
       } catch (err) {
         console.error("[IGDB Time to Beat]", err);
+      } finally {
+        if (inFlightAppId === appId) inFlightAppId = null;
       }
     }
 
@@ -271,9 +285,8 @@ const PluginEntryPointMain = function () {
         if (!doc?.body) return;
 
         ensureStyles(doc);
-        if (observer) observer.disconnect();
-        observer = new MutationObserver(() => updateForDocument(doc));
-        observer.observe(doc.body, { childList: true, subtree: true });
+        if (pollTimer) clearInterval(pollTimer);
+        pollTimer = setInterval(() => updateForDocument(doc), 500);
         updateForDocument(doc);
       });
 
