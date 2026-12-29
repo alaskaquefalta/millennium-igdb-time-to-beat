@@ -173,26 +173,32 @@ const PluginEntryPointMain = function () {
       }, []);
 
       const inputStyle = {
-        width: "260px",
+        width: "100%",
+        maxWidth: "360px",
+        minWidth: 0,
+        boxSizing: "border-box",
         padding: "6px 8px",
         borderRadius: "4px",
-        border: "1px solid #504945",
-        background: "#1d2021",
-        color: "#ebdbb2",
+        border: "1px solid var(--gr-border, #504945)",
+        background: "var(--gr-bg, #1d2021)",
+        color: "var(--gr-text, #ebdbb2)",
+        fontSize: "12px",
       };
 
-      return jsx.jsxs(jsx.Fragment, {
+      return jsx.jsxs("div", {
+        style: { width: "100%", maxWidth: "100%", boxSizing: "border-box", overflow: "hidden" },
         children: [
           jsx.jsx("div", {
             style: { fontSize: "16px", fontWeight: "bold", textTransform: "uppercase", letterSpacing: "1px" },
             children: "Time to Beat (IGDB)",
           }),
           jsx.jsx("div", {
-            style: { fontSize: "12px", color: "#a89984", padding: "6px 0 12px" },
-            children: "Credentials are stored locally in backend/secrets.json and never leave your computer except to authenticate with Twitch/IGDB.",
+            style: { fontSize: "12px", color: "var(--gr-text-3, #a89984)", padding: "6px 0 12px", lineHeight: "1.4", overflowWrap: "anywhere" },
+            children: "Credentials are stored locally in backend/secrets.json and only sent to Twitch/IGDB for authentication.",
           }),
           jsx.jsx(api.Field, {
             label: "Twitch Client ID",
+            childrenLayout: "below",
             bottomSeparator: "standard",
             children: jsx.jsx("input", {
               type: "text",
@@ -204,6 +210,7 @@ const PluginEntryPointMain = function () {
           }),
           jsx.jsx(api.Field, {
             label: "Twitch Client Secret",
+            childrenLayout: "below",
             bottomSeparator: "standard",
             children: jsx.jsx("input", {
               type: "password",
@@ -232,7 +239,7 @@ const PluginEntryPointMain = function () {
                   setStatus("Error communicating with plugin backend.");
                 }
               },
-              style: { padding: "4px 12px" },
+              style: { padding: "4px 12px", whiteSpace: "nowrap" },
               children: "Save",
             }),
           }),
@@ -248,11 +255,11 @@ const PluginEntryPointMain = function () {
                   setStatus("Failed to clear cache.");
                 }
               },
-              style: { padding: "4px 12px" },
+              style: { padding: "4px 12px", whiteSpace: "nowrap" },
               children: "Clear Cache",
             }),
           }),
-          status && jsx.jsx("div", { style: { fontSize: "12px", color: "#d5c4a1", paddingTop: "8px" }, children: status }),
+          status && jsx.jsx("div", { style: { fontSize: "12px", color: "var(--gr-text-2, #d5c4a1)", paddingTop: "8px", lineHeight: "1.4", overflowWrap: "anywhere" }, children: status }),
         ],
       });
     };
