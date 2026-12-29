@@ -8,7 +8,7 @@ Built for [Millennium](https://steambrew.app/) v3.x (`backendType: "lua"`). No H
 
 ## Features
 
-- **Official IGDB API v4 Integration:** Maps Steam App IDs (`external_game_source = 1`) to IGDB game IDs and fetches `hastly` (**Main Story**), `normally` (**Main + Sides**), `completely` (**Completionist**), and submission counts (`count`).
+- **Official IGDB API v4 Integration:** Maps Steam App IDs (`external_game_source = 1`) to IGDB game IDs and fetches `hastily` (**Main Story**), `normally` (**Main + Sides**), `completely` (**Completionist**), and submission counts (`count`).
 - **Bring Your Own Key (Safe & Private):** Credentials are stored locally on your machine in `secrets.json` (gitignored) and exchanged directly with `id.twitch.tv/oauth2/token` (`client_credentials`) and `api.igdb.com/v4` over HTTPS, with automatic OAuth token caching and `401` refresh.
 - **Smart Local Caching:** Caches positive lookups in `cache.json` for **14 days** and negative lookups (games without IGDB time-to-beat entries yet) for **24 hours**, keeping navigation snappy and API usage minimal.
 - **Event-Driven & Lightweight:** Subscribes directly to Steam's Library router (`SteamUIStore.WindowStore.MainWindowInstance.m_history.listen`) and resolves hero banner classes dynamically via `MILLENNIUM_API.findClassModule`—no `MutationObserver` loops and ~0% idle CPU/RAM overhead.

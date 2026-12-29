@@ -268,7 +268,7 @@ function GetTimeToBeat(a, b)
   end
 
   local ttb_body = string.format(
-    "fields game_id, hastly, normally, completely, count; where game_id = %d; limit 1;",
+    "fields *; where game_id = %d; limit 1;",
     game_id
   )
   local ttb_rows, berr = igdb_query("game_time_to_beats", ttb_body)
@@ -277,18 +277,17 @@ function GetTimeToBeat(a, b)
   end
 
   local entry = ttb_rows[1]
-  local found = entry ~= nil and (
-    (tonumber(entry.hastly) or 0) > 0 or
-    (tonumber(entry.normally) or 0) > 0 or
-    (tonumber(entry.completely) or 0) > 0
-  )
+  local hastily_val = entry and (tonumber(entry.hastily) or tonumber(entry.hastly)) or nil
+  local normally_val = entry and tonumber(entry.normally) or nil
+  local completely_val = entry and tonumber(entry.completely) or nil
+  local found = (hastily_val or 0) > 0 or (normally_val or 0) > 0 or (completely_val or 0) > 0
 
   local result = found and {
     game_id = game_id,
-    hastly = tonumber(entry.hastly) or nil,
-    normally = tonumber(entry.normally) or nil,
-    completely = tonumber(entry.completely) or nil,
-    count = tonumber(entry.count) or 0
+    hastily = hastily_val,
+    normally = normally_val,
+    completely = completely_val,
+    count = entry and tonumber(entry.count) or 0
   } or nil
 
   cache[app_id] = { found = found, data = result, fetched_at = now }

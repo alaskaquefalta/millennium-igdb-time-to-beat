@@ -42,6 +42,7 @@ const PluginEntryPointMain = function () {
     let activeDoc = null;
     let currentAppId = null;
     let cachedState = null; // { appId, found, data }
+    const sessionCache = new Map();
     let navSeq = 0;
     let unlistenHistory = null;
     let heartbeatTimer = null;
@@ -172,7 +173,8 @@ const PluginEntryPointMain = function () {
       }
       existing?.remove();
 
-      const mainStr = formatDuration(data.hastly);
+      const hastilySec = data.hastily ?? data.hastly;
+      const mainStr = formatDuration(hastilySec);
       const normStr = formatDuration(data.normally);
       const compStr = formatDuration(data.completely);
 
@@ -188,7 +190,7 @@ const PluginEntryPointMain = function () {
         <div class="igdb-ttb-card">
           <div class="igdb-ttb-col">
             <span class="igdb-ttb-lbl">Main Story</span>
-            <span class="igdb-ttb-val ${data.hastly > 0 ? "has-value" : ""}">${mainStr}</span>
+            <span class="igdb-ttb-val ${hastilySec > 0 ? "has-value" : ""}">${mainStr}</span>
           </div>
           <div class="igdb-ttb-col">
             <span class="igdb-ttb-lbl">Main + Sides</span>
@@ -264,6 +266,16 @@ const PluginEntryPointMain = function () {
       clearPendingTimers();
       removeBadge(doc);
 
+      if (!forceFetch && sessionCache.has(appId)) {
+        const mem = sessionCache.get(appId);
+        cachedState = mem;
+        if (mem.found && mem.data) {
+          mountBadge(doc, appId, mem.data);
+          scheduleRemountChecks(doc, seq);
+        }
+        return;
+      }
+
       try {
         const res = await callBackend("GetTimeToBeat", {
           app_id: String(appId),
@@ -273,10 +285,12 @@ const PluginEntryPointMain = function () {
 
         if (res?.success && res?.found && res?.data) {
           cachedState = { appId, found: true, data: res.data };
+          sessionCache.set(appId, cachedState);
           mountBadge(doc, appId, res.data);
           scheduleRemountChecks(doc, seq);
         } else {
           cachedState = { appId, found: false, data: null };
+          sessionCache.set(appId, cachedState);
         }
       } catch (err) {
         console.error("[IGDB Time to Beat]", err);
@@ -430,6 +444,7 @@ const PluginEntryPointMain = function () {
                   if (res?.success) {
                     setClientId("");
                     setClientSecret("");
+                    sessionCache.clear();
                     setStatus("Credentials verified with Twitch/IGDB.");
                     if (activeDoc) {
                       onRouteOrHeartbeat(activeDoc, true);
@@ -452,6 +467,7 @@ const PluginEntryPointMain = function () {
               onClick: async () => {
                 try {
                   await callBackend("ClearCache");
+                  sessionCache.clear();
                   cachedState = null;
                   setStatus("IGDB cache cleared.");
                   if (activeDoc) {
@@ -475,8 +491,7 @@ const PluginEntryPointMain = function () {
 
     const plugin = api.definePlugin(() => {
       api.Millennium.AddWindowCreateHook?.((ctx) => {
-        if (!ctx.m_strName?.startsWith("SP ")) return;
-        if (ctx.m_strName.includes("BPM")) return;
+        if (!ctx.m_strName?.startsWith("SP Desktop_uid")) return;
         const doc = ctx.m_popup?.document;
         if (!doc?.body) return;
         attachRouterAndHeartbeat(doc);
